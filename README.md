@@ -1,0 +1,67 @@
+# GZHLS_Scraper
+
+Look up German hardware prices on [Geizhals](https://geizhals.de): give it a CSV of products, get back a CSV with every shop offer (shop, price, shipping, availability, link).
+
+Unofficial tool, not affiliated with Geizhals / Preisvergleich Internet Services AG. For personal use only: keep the request rate low, and don't republish the scraped data.
+
+## Build
+
+```sh
+cargo build --release
+```
+
+The binary ends up at `target/release/geizhals-csv`. Building needs `cmake`, `clang` and `perl`, because the HTTP client ([wreq](https://github.com/0x676e67/wreq)) compiles BoringSSL so it can present a real Chrome TLS fingerprint.
+
+## Usage
+
+```sh
+geizhals-csv products.csv -o prices.csv
+```
+
+`products.csv` needs a header row with a `query` column, a `url` column, or both:
+
+```csv
+query,url
+Samsung 990 Pro 1TB,
+8806094215014,
+,https://geizhals.de/asus-prime-radeon-rx-9070-xt-a3430251.html
+```
+
+- **`query`**: a product name, EAN or manufacturer part number. The first search result is used and printed as `matched: …` so you can check it. EANs and part numbers match much more reliably than names.
+- **`url`**: a Geizhals product page. This skips the search entirely, so it's the safest option.
+
+### Output
+
+| column | meaning |
+|---|---|
+| `input` | the query or URL from your file |
+| `product_name` | product as named on Geizhals |
+| `product_url` | Geizhals product page |
+| `shop` | merchant |
+| `price_eur` | price in EUR |
+| `shipping` | shipping info as shown |
+| `availability` | stock / delivery time as shown |
+| `offer_url` | Geizhals redirect link to the shop |
+| `status` | `ok`, `lowest_price_only`, `no_offers_parsed`, `not_found` or `error: …` |
+| `scraped_at` | local timestamp |
+
+There's one row per offer, sorted cheapest first. Results are written as they come in, so stopping the program partway through keeps everything scraped so far.
+
+### Options
+
+| flag | default | |
+|---|---|---|
+| `-o, --output` | `prices.csv` | output file |
+| `--domain` | `geizhals.de` | or `geizhals.at`, `geizhals.eu` |
+| `--hloc` | `de` | shop location filter (`de`, `at`, `eu`, …, or `all`) |
+| `--delay` | `2.0` | seconds between requests, plus 0–1 s random jitter |
+| `--max-offers` | `0` | keep only the N cheapest offers per product (0 = all) |
+| `--debug-dir` | none | save every fetched HTML page here |
+
+## When it breaks
+
+Geizhals changes its HTML from time to time. If you get `no_offers_parsed` or `lowest_price_only`, run the tool again with `--debug-dir debug/` and adjust the selectors in `src/parse.rs` to match the saved pages. Parsing is kept separate from the network code and has unit tests (`cargo test`), so you can fix it against a saved page without making any requests.
+
+## License
+
+MIT
