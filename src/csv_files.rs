@@ -126,4 +126,10 @@ mod tests {
             [ProductRequest::Search("990 Pro".into()), product_page]
         );
     }
+
+    #[test]
+    fn example_csv_is_a_valid_template() {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("example.csv");
+        assert_eq!(read_requests(&example).unwrap().len(), 3);
+    }
 }

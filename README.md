@@ -15,10 +15,11 @@ The binary ends up at `target/release/geizhals-csv`. Building needs `cmake`, `cl
 ## Usage
 
 ```sh
+cp example.csv products.csv   # then edit products.csv
 geizhals-csv products.csv -o prices.csv
 ```
 
-`products.csv` needs a header row with a `query` column, a `url` column, or both:
+Start from [`example.csv`](example.csv): copy it and replace the rows with your products. It needs a header row with a `query` column, a `url` column, or both, and shows the three ways to name a product (by name, by EAN, by product page):
 
 ```csv
 query,url
