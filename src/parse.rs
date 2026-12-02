@@ -1,221 +1,195 @@
-//! Pure HTML parsing for Geizhals pages. No network code here, so it can be
-//! unit-tested against saved HTML.
-//!
-//! Geizhals changes its markup now and then, so every extractor tries the
-//! known selectors first and falls back to looser heuristics.
+//! Reads Geizhals pages. No network code, so it can be tested against saved HTML.
 
 use scraper::{ElementRef, Html, Selector};
+use serde_json::Value;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct SearchHit {
+use crate::domain::{Offer, Product};
+
+// Geizhals changes its markup now and then. Each selector lists the known markup first and
+// looser guesses after it; when parsing breaks, adjust these against pages saved with --debug-dir.
+const SEARCH_RESULT_LINK: &str = ".listview__name-link, .productlist__link, a.product-name";
+const OFFER_ROWS: [&str; 5] = [
+    "#offer__list .offer",
+    "#offer__list [id^=offer__]",
+    ".offer__list .offer",
+    "[id^=offer__][class*=offer]",
+    ".offer",
+];
+const PRICE: &str = ".gh_price, .offer__price, [class*=price]";
+const SHOP_NAME: &str = ".merchant__logo-caption, .offer__merchant-name, .merchant__name, \
+                         .merchant-name, [class*=merchant] [class*=name]";
+const SHOP_LOGO: &str = "[class*=merchant] img, img[alt]";
+const SHIPPING: &str = ".offer__shipping, [class*=shipping], [class*=versand]";
+const AVAILABILITY: &str =
+    ".offer__delivery-time, .delivery-time, [class*=delivery], [class*=availability]";
+const SHOP_REDIRECT_MARKERS: [&str; 3] = ["/redir/", "redir.", "clickout"];
+const JSON_LD: &str = r#"script[type="application/ld+json"]"#;
+
+pub struct SearchResult {
     pub name: String,
     pub url: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Offer {
-    pub shop: String,
-    pub price_eur: Option<f64>,
-    pub shipping: String,
-    pub availability: String,
-    pub offer_url: String,
+/// Geizhals product pages look like `/some-name-a1234567.html`.
+pub fn is_product_page(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    path.strip_suffix(".html")
+        .and_then(|stem| stem.rsplit_once("-a"))
+        .is_some_and(|(_, id)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ProductPage {
-    pub name: String,
-    pub offers: Vec<Offer>,
-    /// Lowest price from JSON-LD, used when the offer list can't be parsed.
-    pub low_price: Option<f64>,
-    pub offer_count: Option<u32>,
-}
-
-fn sel(s: &str) -> Selector {
-    Selector::parse(s).expect("valid selector")
-}
-
-fn text_of(el: ElementRef) -> String {
-    el.text().collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A Geizhals product page path looks like `/some-name-a1234567.html`.
-pub fn is_product_path(href: &str) -> bool {
-    let path = href.split(['?', '#']).next().unwrap_or("");
-    let Some(stem) = path.strip_suffix(".html") else { return false };
-    let Some(idx) = stem.rfind("-a") else { return false };
-    let id = &stem[idx + 2..];
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())
-}
-
-pub fn absolutize(base: &str, href: &str) -> String {
-    match url::Url::parse(base).and_then(|b| b.join(href)) {
-        Ok(u) => u.to_string(),
-        Err(_) => href.to_string(),
-    }
-}
-
-/// Parse a German price like "€ 1.082,00", "1.082,00 €" or "ab € 299,-".
-pub fn parse_price(s: &str) -> Option<f64> {
-    // Find the first run of digits/separators.
-    let start = s.find(|c: char| c.is_ascii_digit())?;
-    let run: String = s[start..]
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',' || *c == '-')
-        .collect();
-    let run = run.trim_end_matches(['-', '.', ',']).replace(",-", "");
-    let normalized = run.replace('.', "").replace(',', ".");
-    normalized.parse().ok()
-}
-
-/// Search results page: return product hits in page order.
-pub fn parse_search(html: &str, base: &str) -> Vec<SearchHit> {
-    let doc = Html::parse_document(html);
-    let mut hits = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-
-    // Known markup (2024+): .listview__item > a.listview__name-link
-    for a in doc.select(&sel(".listview__name-link, .productlist__link, a.product-name")) {
-        if let Some(href) = a.value().attr("href") {
-            if is_product_path(href) && seen.insert(href.to_string()) {
-                hits.push(SearchHit { name: text_of(a), url: absolutize(base, href) });
-            }
-        }
-    }
-    if !hits.is_empty() {
-        return hits;
-    }
-
-    // Fallback: any link to a product page that has visible text.
-    for a in doc.select(&sel("a[href]")) {
-        let href = a.value().attr("href").unwrap_or("");
-        let name = text_of(a);
-        if is_product_path(href) && name.len() > 3 && seen.insert(href.to_string()) {
-            hits.push(SearchHit { name, url: absolutize(base, href) });
-        }
-    }
-    hits
-}
-
-fn first_text(scope: ElementRef, selectors: &str) -> String {
-    scope.select(&sel(selectors)).map(text_of).find(|t| !t.is_empty()).unwrap_or_default()
-}
-
-fn shop_name(offer: ElementRef) -> String {
-    let t = first_text(
-        offer,
-        ".merchant__logo-caption, .offer__merchant-name, .merchant__name, .merchant-name, \
-         [class*=merchant] [class*=name]",
-    );
-    if !t.is_empty() {
-        return t;
-    }
-    // Logo-only merchants: use the image alt/title.
-    for img in offer.select(&sel("[class*=merchant] img, img[alt]")) {
-        for attr in ["alt", "title"] {
-            if let Some(v) = img.value().attr(attr) {
-                let v = v.trim();
-                if !v.is_empty() {
-                    return v.to_string();
-                }
-            }
-        }
-    }
-    String::new()
-}
-
-fn offer_link(offer: ElementRef, base: &str) -> String {
-    for a in offer.select(&sel("a[href]")) {
-        let href = a.value().attr("href").unwrap_or("");
-        if href.contains("/redir/") || href.contains("redir.") || href.contains("clickout") {
-            return absolutize(base, href);
-        }
-    }
-    String::new()
-}
-
-fn parse_offer(offer: ElementRef, base: &str) -> Option<Offer> {
-    let price_text = first_text(offer, ".gh_price, .offer__price, [class*=price]");
-    let price_eur = parse_price(&price_text);
-    let shop = shop_name(offer);
-    if price_eur.is_none() && shop.is_empty() {
-        return None;
-    }
-    Some(Offer {
-        shop,
-        price_eur,
-        shipping: first_text(offer, ".offer__shipping, [class*=shipping], [class*=versand]"),
-        availability: first_text(
-            offer,
-            ".offer__delivery-time, .delivery-time, [class*=delivery], [class*=availability]",
-        ),
-        offer_url: offer_link(offer, base),
+/// Falls back to any named product link when the known result markup is missing.
+pub fn top_search_result(html: &str, base_url: &str) -> Option<SearchResult> {
+    let document = Html::parse_document(html);
+    let (result_links, any_links) = (selector(SEARCH_RESULT_LINK), selector("a[href]"));
+    let to_result = |link: ElementRef| {
+        let href = link.value().attr("href")?;
+        let name = text(link);
+        is_product_page(href).then(|| SearchResult {
+            name,
+            url: absolute_url(base_url, href),
+        })
+    };
+    let known_result = document.select(&result_links).find_map(to_result);
+    known_result.or_else(|| {
+        let mut named_links = document.select(&any_links).filter_map(to_result);
+        named_links.find(|result| result.name.len() > 3)
     })
 }
 
-/// Read lowPrice / offerCount / name from JSON-LD, if present.
-fn parse_json_ld(doc: &Html, page: &mut ProductPage) {
-    for s in doc.select(&sel(r#"script[type="application/ld+json"]"#)) {
-        let raw = s.text().collect::<String>();
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
-        let items = match v {
-            serde_json::Value::Array(a) => a,
-            other => vec![other],
-        };
-        for item in items {
-            if item.get("@type").and_then(|t| t.as_str()) != Some("Product") {
-                continue;
-            }
-            if page.name.is_empty() {
-                if let Some(n) = item.get("name").and_then(|n| n.as_str()) {
-                    page.name = n.to_string();
-                }
-            }
-            if let Some(o) = item.get("offers") {
-                let num = |k: &str| {
-                    o.get(k).and_then(|x| {
-                        x.as_f64().or_else(|| x.as_str().and_then(|s| s.parse().ok()))
-                    })
-                };
-                page.low_price = num("lowPrice").or_else(|| num("price"));
-                page.offer_count = num("offerCount").map(|c| c as u32);
-            }
-        }
+pub fn product_page(html: &str, product_url: &str) -> Product {
+    let document = Html::parse_document(html);
+    let json_ld = json_ld_product(&document);
+    let mut name = first_text(document.root_element(), "h1");
+    if name.is_empty() {
+        name = json_ld["name"].as_str().unwrap_or_default().to_string();
+    }
+    let advertised_price = |key| number(&json_ld["offers"][key]);
+    Product {
+        name,
+        url: product_url.to_string(),
+        offers: offers(&document, product_url),
+        lowest_price_eur: advertised_price("lowPrice").or_else(|| advertised_price("price")),
     }
 }
 
-pub fn parse_product(html: &str, base: &str) -> ProductPage {
-    let doc = Html::parse_document(html);
-    let mut page = ProductPage::default();
+/// Offers from the first row selector that yields any.
+fn offers(document: &Html, product_url: &str) -> Vec<Offer> {
+    OFFER_ROWS
+        .iter()
+        .map(|rows| {
+            let rows = selector(rows);
+            document
+                .select(&rows)
+                .filter_map(|row| offer(row, product_url))
+                .collect()
+        })
+        .find(|offers: &Vec<Offer>| !offers.is_empty())
+        .unwrap_or_default()
+}
 
-    if let Some(h1) = doc.select(&sel("h1")).next() {
-        page.name = text_of(h1);
-    }
-    parse_json_ld(&doc, &mut page);
+/// Rows without a readable price are not offers.
+fn offer(row: ElementRef, product_url: &str) -> Option<Offer> {
+    Some(Offer {
+        price_eur: parse_price(&first_text(row, PRICE))?,
+        shop: shop_name(row),
+        shipping: first_text(row, SHIPPING),
+        availability: first_text(row, AVAILABILITY),
+        offer_url: shop_redirect_url(row, product_url),
+    })
+}
 
-    // Known markup: offer rows inside #offer__list, each with class "offer".
-    let row_selectors = [
-        "#offer__list .offer",
-        "#offer__list [id^=offer__]",
-        ".offer__list .offer",
-        "[id^=offer__][class*=offer]",
-        ".offer",
-    ];
-    for rs in row_selectors {
-        let offers: Vec<Offer> =
-            doc.select(&sel(rs)).filter_map(|row| parse_offer(row, base)).collect();
-        if offers.iter().any(|o| o.price_eur.is_some()) {
-            page.offers = offers.into_iter().filter(|o| o.price_eur.is_some()).collect();
-            break;
-        }
+/// Some shops show only a logo, so its alt or title text is the name.
+fn shop_name(row: ElementRef) -> String {
+    let caption = first_text(row, SHOP_NAME);
+    if !caption.is_empty() {
+        return caption;
     }
-    page
+    let logos = selector(SHOP_LOGO);
+    row.select(&logos)
+        .flat_map(|logo| [logo.value().attr("alt"), logo.value().attr("title")])
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn shop_redirect_url(row: ElementRef, product_url: &str) -> String {
+    let links = selector("a[href]");
+    row.select(&links)
+        .filter_map(|link| link.value().attr("href"))
+        .find(|href| {
+            SHOP_REDIRECT_MARKERS
+                .iter()
+                .any(|marker| href.contains(marker))
+        })
+        .map(|href| absolute_url(product_url, href))
+        .unwrap_or_default()
+}
+
+/// The schema.org product Geizhals embeds for search engines, or `Null`.
+fn json_ld_product(document: &Html) -> Value {
+    let scripts = selector(JSON_LD);
+    document
+        .select(&scripts)
+        .filter_map(|script| serde_json::from_str(&script.text().collect::<String>()).ok())
+        .flat_map(|json| match json {
+            Value::Array(items) => items,
+            item => vec![item],
+        })
+        .find(|item| item["@type"] == "Product")
+        .unwrap_or_default()
+}
+
+/// schema.org numbers may be JSON numbers or strings.
+fn number(value: &Value) -> Option<f64> {
+    value.as_f64().or_else(|| value.as_str()?.parse().ok())
+}
+
+/// German notation: "€ 1.082,00", "1.082,00 €" or "ab € 299,-".
+fn parse_price(text: &str) -> Option<f64> {
+    let start = text.find(|c: char| c.is_ascii_digit())?;
+    let is_amount = |c: &char| c.is_ascii_digit() || matches!(c, '.' | ',' | '-');
+    let amount: String = text[start..].chars().take_while(is_amount).collect();
+    let amount = amount.trim_end_matches(['-', '.', ',']);
+    amount.replace('.', "").replace(',', ".").parse().ok()
+}
+
+fn selector(css: &str) -> Selector {
+    Selector::parse(css).expect("valid CSS selector")
+}
+
+/// The element's text with whitespace collapsed.
+fn text(element: ElementRef) -> String {
+    element
+        .text()
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn first_text(scope: ElementRef, css: &str) -> String {
+    let matches = selector(css);
+    scope
+        .select(&matches)
+        .map(text)
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
+}
+
+fn absolute_url(base: &str, href: &str) -> String {
+    match url::Url::parse(base).and_then(|base| base.join(href)) {
+        Ok(url) => url.to_string(),
+        Err(_) => href.to_string(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const BASE: &str = "https://geizhals.de/?fs=test";
+    const BASE_URL: &str = "https://geizhals.de/?fs=test";
 
     #[test]
     fn prices() {
@@ -227,33 +201,36 @@ mod tests {
     }
 
     #[test]
-    fn product_paths() {
-        assert!(is_product_path("/asus-prime-radeon-rx-9070-xt-a3430251.html"));
-        assert!(is_product_path("https://geizhals.de/x-a1.html?hloc=de"));
-        assert!(!is_product_path("/?cat=gra16_512"));
-        assert!(!is_product_path("/some-page.html"));
+    fn product_pages() {
+        assert!(is_product_page(
+            "/asus-prime-radeon-rx-9070-xt-a3430251.html"
+        ));
+        assert!(is_product_page("https://geizhals.de/x-a1.html?hloc=de"));
+        assert!(!is_product_page("/?cat=gra16_512"));
+        assert!(!is_product_page("/some-page.html"));
     }
 
     #[test]
     fn search_known_markup() {
-        let html = r#"<div class="listview__item">
-            <a class="listview__name-link" href="/asus-rx-9070-xt-a3430251.html">ASUS Prime
-               Radeon RX 9070 XT</a><span class="price">€ 649,00</span></div>
-            <div class="listview__item"><a class="listview__name-link"
-               href="/other-a99.html">Other</a></div>"#;
-        let hits = parse_search(html, BASE);
-        assert_eq!(hits.len(), 2);
-        assert_eq!(hits[0].name, "ASUS Prime Radeon RX 9070 XT");
-        assert_eq!(hits[0].url, "https://geizhals.de/asus-rx-9070-xt-a3430251.html");
+        let html = r#"<a href="/decoy-a7.html">Decoy link</a>
+            <div class="listview__item"><a class="listview__name-link" href="/asus-rx-9070-xt-a3430251.html">ASUS Prime
+               Radeon RX 9070 XT</a><span class="price">€ 649,00</span></div>"#;
+        let result = top_search_result(html, BASE_URL).unwrap();
+        assert_eq!(result.name, "ASUS Prime Radeon RX 9070 XT");
+        assert_eq!(
+            result.url,
+            "https://geizhals.de/asus-rx-9070-xt-a3430251.html"
+        );
     }
 
     #[test]
     fn search_fallback() {
-        let html = r#"<a href="/?cat=x">Category</a>
+        let html = r#"<a href="/?cat=x">Category</a> <a href="/x-a5.html">X</a>
             <a href="/samsung-990-pro-1tb-a2810713.html">Samsung 990 Pro 1TB</a>"#;
-        let hits = parse_search(html, BASE);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].name, "Samsung 990 Pro 1TB");
+        assert_eq!(
+            top_search_result(html, BASE_URL).unwrap().name,
+            "Samsung 990 Pro 1TB"
+        );
     }
 
     #[test]
@@ -273,14 +250,20 @@ mod tests {
               <a href="https://geizhals.de/redir/456">Zum Shop</a>
             </div>
           </div>"#;
-        let p = parse_product(html, "https://geizhals.de/x-a1.html");
-        assert_eq!(p.name, "Samsung SSD 990 PRO 1TB");
-        assert_eq!(p.offers.len(), 2);
-        assert_eq!(p.offers[0].shop, "Mindfactory");
-        assert_eq!(p.offers[0].price_eur, Some(99.9));
-        assert_eq!(p.offers[0].availability, "Lagernd");
-        assert_eq!(p.offers[0].offer_url, "https://geizhals.de/redir/123");
-        assert_eq!(p.offers[1].shop, "Alternate");
+        let product = product_page(html, "https://geizhals.de/x-a1.html");
+        assert_eq!(product.name, "Samsung SSD 990 PRO 1TB");
+        assert_eq!(product.offers.len(), 2);
+        let first = &product.offers[0];
+        assert_eq!(
+            (first.shop.as_str(), first.price_eur),
+            ("Mindfactory", 99.9)
+        );
+        assert_eq!(
+            (first.availability.as_str(), first.shipping.as_str()),
+            ("Lagernd", "€ 6,99 Versand")
+        );
+        assert_eq!(first.offer_url, "https://geizhals.de/redir/123");
+        assert_eq!(product.offers[1].shop, "Alternate");
     }
 
     #[test]
@@ -288,10 +271,9 @@ mod tests {
         let html = r#"<script type="application/ld+json">
           {"@type":"Product","name":"Thing","offers":{"@type":"AggregateOffer",
            "lowPrice":"89.99","offerCount":12}}</script>"#;
-        let p = parse_product(html, BASE);
-        assert!(p.offers.is_empty());
-        assert_eq!(p.name, "Thing");
-        assert_eq!(p.low_price, Some(89.99));
-        assert_eq!(p.offer_count, Some(12));
+        let product = product_page(html, BASE_URL);
+        assert!(product.offers.is_empty());
+        assert_eq!(product.name, "Thing");
+        assert_eq!(product.lowest_price_eur, Some(89.99));
     }
 }

@@ -60,7 +60,20 @@ There's one row per offer, sorted cheapest first. Results are written as they co
 
 ## When it breaks
 
-Geizhals changes its HTML from time to time. If you get `no_offers_parsed` or `lowest_price_only`, run the tool again with `--debug-dir debug/` and adjust the selectors in `src/parse.rs` to match the saved pages. Parsing is kept separate from the network code and has unit tests (`cargo test`), so you can fix it against a saved page without making any requests.
+Geizhals changes its HTML from time to time. If you get `no_offers_parsed` or `lowest_price_only`, run the tool again with `--debug-dir debug/` and adjust the selectors at the top of `src/parse.rs` to match the saved pages. Parsing is kept separate from the network code and has unit tests (`cargo test`), so you can fix it against a saved page without making any requests.
+
+`cargo test -- --ignored` runs live tests that look up a long-listed product on geizhals.de and check that its name, offers, prices and shop links still parse. CI runs them every Monday and on demand (Actions → CI → Run workflow), together with `cargo audit`; every push runs `cargo fmt --check`, `cargo clippy` and `cargo test`.
+
+## Code layout
+
+| file | responsibility |
+|---|---|
+| `domain.rs` | product requests, products, offers and the outcome of a lookup |
+| `geizhals.rs` | turns a request into an outcome: search, then read the offers |
+| `parse.rs` | reads Geizhals' HTML (selectors at the top) |
+| `polite_client.rs` | HTTP client: Chrome fingerprint, delays, backoff when blocked |
+| `csv_files.rs` | reads the input CSV and writes the price report |
+| `main.rs` | command-line arguments and the main loop |
 
 ## License
 
