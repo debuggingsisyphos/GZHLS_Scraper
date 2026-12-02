@@ -60,7 +60,17 @@ There's one row per offer, sorted cheapest first. Results are written as they co
 
 ## When it breaks
 
-Geizhals changes its HTML from time to time. If you get `no_offers_parsed` or `lowest_price_only`, run the tool again with `--debug-dir debug/` and adjust the selectors in `src/parse.rs` to match the saved pages. Parsing is kept separate from the network code and has unit tests (`cargo test`), so you can fix it against a saved page without making any requests.
+Geizhals changes its HTML from time to time. If you get `no_offers_parsed` or `lowest_price_only`, run the tool again with `--debug-dir debug/` and adjust the selectors in `src/geizhals/search_results_page.rs` or `src/geizhals/product_page.rs` to match the saved pages. Parsing is kept separate from the network code and has unit tests (`cargo test`), so you can fix it against a saved page without making any requests.
+
+## Code layout
+
+| module | responsibility |
+|---|---|
+| `domain` | products, offers, prices, the requests read from the input and the outcome of a lookup |
+| `geizhals` | Geizhals URLs, the polite HTTP client and the HTML parsers |
+| `price_lookup` | turns a product request into a lookup outcome: search, then read the offers |
+| `csv_files` | reads the input CSV and writes the price report |
+| `cli` | command-line arguments |
 
 ## License
 
