@@ -76,3 +76,68 @@ fn failed(product_url: Option<String>, error: anyhow::Error) -> LookupOutcome {
         reason: format!("{error:#}"),
     }
 }
+
+/// Check that the parser still understands the live site. They make real requests, so they
+/// are skipped by `cargo test`; run them with `cargo test -- --ignored`.
+#[cfg(test)]
+mod live_tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::domain::Product;
+
+    /// Samsung's 990 Pro has been listed for years and is sold by many shops.
+    const LONG_LISTED_EAN: &str = "8806094215014";
+    const LONG_LISTED_NAME: &str = "Samsung SSD 990 PRO 1TB";
+
+    async fn look_up_on_geizhals(request: ProductRequest) -> Product {
+        let client = PoliteClient::new(Duration::from_secs(2), None).unwrap();
+        let mut geizhals = Geizhals::new(client, "geizhals.de", "de", 0);
+        match geizhals.look_up(&request).await {
+            LookupOutcome::Found(product) => product,
+            other => panic!("{request:?} gave status {}", other.status()),
+        }
+    }
+
+    fn assert_plausible_ssd_listing(product: &Product) {
+        assert!(
+            product.name.to_lowercase().contains("990 pro"),
+            "unexpected product {:?}",
+            product.name
+        );
+        assert!(
+            product.offers.len() >= 3,
+            "only {} offers parsed",
+            product.offers.len()
+        );
+        for offer in &product.offers {
+            assert!(!offer.shop.is_empty(), "offer without shop: {offer:?}");
+            assert!(
+                (20.0..1000.0).contains(&offer.price_eur),
+                "implausible price: {offer:?}"
+            );
+            assert!(
+                offer.offer_url.starts_with("https://"),
+                "offer without shop link: {offer:?}"
+            );
+        }
+        assert!(
+            product.lowest_price_eur.is_some(),
+            "advertised lowest price not parsed"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "makes requests to geizhals.de"]
+    async fn finds_product_by_ean_and_reads_its_offers() {
+        let product = look_up_on_geizhals(ProductRequest::Search(LONG_LISTED_EAN.into())).await;
+        assert_plausible_ssd_listing(&product);
+    }
+
+    #[tokio::test]
+    #[ignore = "makes requests to geizhals.de"]
+    async fn finds_product_by_name_through_search_results() {
+        let product = look_up_on_geizhals(ProductRequest::Search(LONG_LISTED_NAME.into())).await;
+        assert_plausible_ssd_listing(&product);
+    }
+}

@@ -62,6 +62,8 @@ There's one row per offer, sorted cheapest first. Results are written as they co
 
 Geizhals changes its HTML from time to time. If you get `no_offers_parsed` or `lowest_price_only`, run the tool again with `--debug-dir debug/` and adjust the selectors at the top of `src/parse.rs` to match the saved pages. Parsing is kept separate from the network code and has unit tests (`cargo test`), so you can fix it against a saved page without making any requests.
 
+`cargo test -- --ignored` runs live tests that look up a long-listed product on geizhals.de and check that its name, offers, prices and shop links still parse. CI runs them every Monday and on demand (Actions → CI → Run workflow), together with `cargo audit`; every push runs `cargo fmt --check`, `cargo clippy` and `cargo test`.
+
 ## Code layout
 
 | file | responsibility |
