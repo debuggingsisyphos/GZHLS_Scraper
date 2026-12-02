@@ -60,17 +60,18 @@ There's one row per offer, sorted cheapest first. Results are written as they co
 
 ## When it breaks
 
-Geizhals changes its HTML from time to time. If you get `no_offers_parsed` or `lowest_price_only`, run the tool again with `--debug-dir debug/` and adjust the selectors in `src/geizhals/search_results_page.rs` or `src/geizhals/product_page.rs` to match the saved pages. Parsing is kept separate from the network code and has unit tests (`cargo test`), so you can fix it against a saved page without making any requests.
+Geizhals changes its HTML from time to time. If you get `no_offers_parsed` or `lowest_price_only`, run the tool again with `--debug-dir debug/` and adjust the selectors at the top of `src/parse.rs` to match the saved pages. Parsing is kept separate from the network code and has unit tests (`cargo test`), so you can fix it against a saved page without making any requests.
 
 ## Code layout
 
-| module | responsibility |
+| file | responsibility |
 |---|---|
-| `domain` | products, offers, prices, the requests read from the input and the outcome of a lookup |
-| `geizhals` | Geizhals URLs, the polite HTTP client and the HTML parsers |
-| `price_lookup` | turns a product request into a lookup outcome: search, then read the offers |
-| `csv_files` | reads the input CSV and writes the price report |
-| `cli` | command-line arguments |
+| `domain.rs` | product requests, products, offers and the outcome of a lookup |
+| `geizhals.rs` | turns a request into an outcome: search, then read the offers |
+| `parse.rs` | reads Geizhals' HTML (selectors at the top) |
+| `polite_client.rs` | HTTP client: Chrome fingerprint, delays, backoff when blocked |
+| `csv_files.rs` | reads the input CSV and writes the price report |
+| `main.rs` | command-line arguments and the main loop |
 
 ## License
 
