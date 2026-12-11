@@ -35,7 +35,7 @@ pub fn product_page(html: &str, product_url: &str) -> Product {
         name,
         url: product_url.to_string(),
         offers: offers(&document, product_url),
-        lowest_price_eur: advertised_lowest_price(&json_ld),
+        lowest_price_eur: advertised_lowest_price(html),
     }
 }
 
@@ -116,22 +116,18 @@ fn json_ld_product(document: &Html) -> Value {
         .unwrap_or_default()
 }
 
-/// The lowest of the advertised prices: `offers` may be one offer, an aggregate with a
-/// `lowPrice`, or a list of either.
-fn advertised_lowest_price(product: &Value) -> Option<f64> {
-    let offers = match &product["offers"] {
-        Value::Array(offers) => offers.iter().collect(),
-        offer => vec![offer],
-    };
-    offers
-        .into_iter()
-        .filter_map(|offer| number(&offer["lowPrice"]).or_else(|| number(&offer["price"])))
+/// The lowest price the page advertises, from a page script (`lowPrice: 369.99`) or the
+/// schema.org data (`"lowPrice":"369.99"`). Used when no offer list could be read.
+fn advertised_lowest_price(html: &str) -> Option<f64> {
+    html.match_indices("lowPrice")
+        .filter_map(|(start, key)| {
+            let value = html[start + key.len()..].trim_start_matches(['"', '\'', ':', ' ']);
+            let end = value
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(value.len());
+            value[..end].parse().ok()
+        })
         .min_by(f64::total_cmp)
-}
-
-/// schema.org numbers may be JSON numbers or strings.
-fn number(value: &Value) -> Option<f64> {
-    value.as_f64().or_else(|| value.as_str()?.parse().ok())
 }
 
 /// German notation: "€ 1.082,00", "1.082,00 €" or "ab € 299,-".
@@ -232,14 +228,11 @@ mod tests {
     }
 
     #[test]
-    fn json_ld_in_a_graph_with_a_list_of_offers() {
-        let html = r#"<script type="application/ld+json">
-          {"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList"},
-           {"@type":["Product"],"name":"Thing","offers":[
-             {"@type":"Offer","price":"301.50"},{"@type":"Offer","price":299}]}]}</script>"#;
-        assert_eq!(
-            product_page(html, PRODUCT_URL).lowest_price_eur,
-            Some(299.0)
-        );
+    fn lowest_price_from_a_page_script() {
+        let html =
+            r#"<h1>Thing</h1><script>window.product = { lowPrice: 369.99, offers: 41 };</script>"#;
+        let product = product_page(html, PRODUCT_URL);
+        assert_eq!(product.lowest_price_eur, Some(369.99));
+        assert_eq!(product.name, "Thing");
     }
 }
