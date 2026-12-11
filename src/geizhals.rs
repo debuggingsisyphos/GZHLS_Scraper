@@ -24,7 +24,7 @@ impl Geizhals {
 
     pub async fn look_up(&mut self, request: &ProductRequest) -> LookupOutcome {
         let product_url = match request {
-            ProductRequest::ProductPage(url) => url.clone(),
+            ProductRequest::ProductPage { url, .. } => url.clone(),
             ProductRequest::Search(query) => match self.search(query).await {
                 Ok(Some(url)) => url,
                 Ok(None) => return LookupOutcome::NotFound,
@@ -34,7 +34,7 @@ impl Geizhals {
         let page_url = self.in_shop_location(&product_url);
         match self.client.fetch(&page_url).await {
             Ok(page) => {
-                let mut product = parse::product_page(&page.html, &product_url);
+                let mut product = parse::product_page(&page.html, without_query(&page.final_url));
                 product.keep_cheapest_offers(self.max_offers);
                 LookupOutcome::Found(product)
             }
@@ -68,6 +68,11 @@ impl Geizhals {
             _ => url.to_string(),
         }
     }
+}
+
+/// Drops parameters such as our own `hloc`, leaving the plain product page.
+fn without_query(url: &str) -> &str {
+    url.split('?').next().unwrap_or_default()
 }
 
 fn failed(product_url: Option<String>, error: anyhow::Error) -> LookupOutcome {

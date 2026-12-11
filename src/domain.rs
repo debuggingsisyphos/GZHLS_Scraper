@@ -2,23 +2,29 @@
 pub enum ProductRequest {
     /// Product name, EAN or manufacturer part number.
     Search(String),
-    ProductPage(String),
+    /// A query given alongside the URL is only the user's label for the product.
+    ProductPage { url: String, label: String },
 }
 
 impl ProductRequest {
     /// A product page wins over a query, because it can't match the wrong product.
     pub fn new(query: &str, url: &str) -> Option<Self> {
-        match (query.trim(), url.trim()) {
-            (_, url) if !url.is_empty() => Some(Self::ProductPage(url.to_string())),
-            (query, _) if !query.is_empty() => Some(Self::Search(query.to_string())),
-            _ => None,
+        let (query, url) = (query.trim().to_string(), url.trim().to_string());
+        if !url.is_empty() {
+            Some(Self::ProductPage { url, label: query })
+        } else if !query.is_empty() {
+            Some(Self::Search(query))
+        } else {
+            None
         }
     }
 
+    /// How the report names this request: the query, else the URL.
     pub fn input(&self) -> &str {
         match self {
             Self::Search(query) => query,
-            Self::ProductPage(url) => url,
+            Self::ProductPage { label, .. } if !label.is_empty() => label,
+            Self::ProductPage { url, .. } => url,
         }
     }
 }
@@ -82,10 +88,16 @@ mod tests {
     #[test]
     fn product_page_wins_over_query() {
         let url = "https://geizhals.de/x-a1.html";
+        let request = ProductRequest::new("990 Pro", url).unwrap();
         assert_eq!(
-            ProductRequest::new("990 Pro", url),
-            Some(ProductRequest::ProductPage(url.into()))
+            request,
+            ProductRequest::ProductPage {
+                url: url.into(),
+                label: "990 Pro".into()
+            }
         );
+        assert_eq!(request.input(), "990 Pro");
+        assert_eq!(ProductRequest::new("", url).unwrap().input(), url);
         assert_eq!(
             ProductRequest::new(" 990 Pro ", ""),
             Some(ProductRequest::Search("990 Pro".into()))

@@ -15,28 +15,29 @@ The binary ends up at `target/release/geizhals-csv`. Building needs `cmake`, `cl
 ## Usage
 
 ```sh
+cp example.csv products.csv   # then edit products.csv
 geizhals-csv products.csv -o prices.csv
 ```
 
-`products.csv` needs a header row with a `query` column, a `url` column, or both:
+Start from [`example.csv`](example.csv): copy it and replace the rows with your products. It needs a header row with a `query` column, a `url` column, or both, and shows the three ways to name a product (by name, by EAN, by product page with a label):
 
 ```csv
 query,url
 Samsung 990 Pro 1TB,
 8806094215014,
-,https://geizhals.de/asus-prime-radeon-rx-9070-xt-a3430251.html
+ASUS Prime Radeon RX 9070 XT OC,https://geizhals.de/asus-prime-radeon-rx-9070-xt-oc-a3430251.html
 ```
 
 - **`query`**: a product name, EAN or manufacturer part number. The first search result is used and printed as `matched: …` so you can check it. EANs and part numbers match much more reliably than names.
-- **`url`**: a Geizhals product page. This skips the search entirely, so it's the safest option.
+- **`url`**: a Geizhals product page. This skips the search entirely, so it's the safest option. A `query` on the same row is then only your label for the product.
 
 ### Output
 
 | column | meaning |
 |---|---|
-| `input` | the query or URL from your file |
+| `input` | the query from your file, or the URL if the row has no query |
 | `product_name` | product as named on Geizhals |
-| `product_url` | Geizhals product page |
+| `product_url` | the Geizhals product page the offers were read from: the search match, or your URL after any redirect |
 | `shop` | merchant |
 | `price_eur` | price in EUR |
 | `shipping` | shipping info as shown |

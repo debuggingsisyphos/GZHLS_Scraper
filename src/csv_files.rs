@@ -67,7 +67,9 @@ impl PriceReport {
 
     /// Flushes right away, so stopping the program keeps everything scraped so far.
     pub fn write(&mut self, request: &ProductRequest, outcome: &LookupOutcome) -> Result<()> {
-        let scraped_at = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let scraped_at = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let status = outcome.status();
         let row = ReportRow {
             input: request.input(),
@@ -120,10 +122,19 @@ mod tests {
     fn reads_requests_with_any_header_case() {
         let csv_text = " Query ,URL\n990 Pro,\n,\n,https://geizhals.de/x-a1.html\n";
         let requests = requests_from(csv_text.as_bytes()).unwrap();
-        let product_page = ProductRequest::ProductPage("https://geizhals.de/x-a1.html".into());
+        let product_page = ProductRequest::ProductPage {
+            url: "https://geizhals.de/x-a1.html".into(),
+            label: String::new(),
+        };
         assert_eq!(
             requests,
             [ProductRequest::Search("990 Pro".into()), product_page]
         );
+    }
+
+    #[test]
+    fn example_csv_is_a_valid_template() {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("example.csv");
+        assert_eq!(read_requests(&example).unwrap().len(), 3);
     }
 }
