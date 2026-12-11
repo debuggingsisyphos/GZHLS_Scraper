@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::domain::{LookupOutcome, ProductRequest};
 use crate::parse;
@@ -20,6 +20,14 @@ impl Geizhals {
             shop_location: (shop_location != "all").then(|| shop_location.to_string()),
             max_offers,
         }
+    }
+
+    /// Starts the session where a visitor would, which also picks up the site's cookies.
+    pub async fn open_homepage(&mut self) -> Result<()> {
+        let homepage = &self.base_url;
+        let opened = self.client.fetch(homepage).await;
+        opened.with_context(|| format!("can't open the homepage {homepage}"))?;
+        Ok(())
     }
 
     pub async fn look_up(&mut self, request: &ProductRequest) -> LookupOutcome {
@@ -98,6 +106,7 @@ mod live_tests {
     async fn look_up_on_geizhals(request: ProductRequest) -> Product {
         let client = PoliteClient::new(Duration::from_secs(2), None).unwrap();
         let mut geizhals = Geizhals::new(client, "geizhals.de", "de", 0);
+        geizhals.open_homepage().await.unwrap();
         match geizhals.look_up(&request).await {
             LookupOutcome::Found(product) => product,
             other => panic!("{request:?} gave status {}", other.status()),

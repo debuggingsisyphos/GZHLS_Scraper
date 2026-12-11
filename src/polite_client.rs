@@ -6,6 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use wreq::header::{ACCEPT_LANGUAGE, HeaderMap, HeaderValue};
 use wreq_util::Emulation;
 
 const MAX_ATTEMPTS: u32 = 3;
@@ -30,8 +31,13 @@ impl PoliteClient {
         if let Some(dir) = &debug_dir {
             fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
         }
+        let german_browser = HeaderMap::from_iter([(
+            ACCEPT_LANGUAGE,
+            HeaderValue::from_static("de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7"),
+        )]);
         let http = wreq::Client::builder()
             .emulation(Emulation::Chrome149)
+            .default_headers(german_browser)
             .cookie_store(true)
             .redirect(wreq::redirect::Policy::limited(10))
             .timeout(Duration::from_secs(30))

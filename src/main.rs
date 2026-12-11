@@ -57,6 +57,7 @@ async fn main() -> Result<()> {
     let requests = csv_files::read_requests(&args.input)?;
     let client = PoliteClient::new(delay, args.debug_dir)?;
     let mut geizhals = Geizhals::new(client, &args.domain, &args.hloc, args.max_offers);
+    geizhals.open_homepage().await?;
     let mut report = csv_files::PriceReport::create(&args.output)?;
 
     for (index, request) in requests.iter().enumerate() {
