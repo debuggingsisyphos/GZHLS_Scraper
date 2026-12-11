@@ -7,7 +7,6 @@ use crate::domain::{Offer, Product};
 
 // Geizhals changes its markup now and then. Each selector lists the known markup first and
 // looser guesses after it; when parsing breaks, adjust these against pages saved with --debug-dir.
-const SEARCH_RESULT_LINK: &str = ".listview__name-link, .productlist__link, a.product-name";
 const OFFER_ROWS: [&str; 5] = [
     "#offer__list .offer",
     "#offer__list [id^=offer__]",
@@ -24,38 +23,6 @@ const AVAILABILITY: &str =
     ".offer__delivery-time, .delivery-time, [class*=delivery], [class*=availability]";
 const SHOP_REDIRECT_MARKERS: [&str; 3] = ["/redir/", "redir.", "clickout"];
 const JSON_LD: &str = r#"script[type="application/ld+json"]"#;
-
-pub struct SearchResult {
-    pub name: String,
-    pub url: String,
-}
-
-/// Geizhals product pages look like `/some-name-a1234567.html`.
-pub fn is_product_page(url: &str) -> bool {
-    let path = url.split(['?', '#']).next().unwrap_or_default();
-    path.strip_suffix(".html")
-        .and_then(|stem| stem.rsplit_once("-a"))
-        .is_some_and(|(_, id)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// Falls back to any named product link when the known result markup is missing.
-pub fn top_search_result(html: &str, base_url: &str) -> Option<SearchResult> {
-    let document = Html::parse_document(html);
-    let (result_links, any_links) = (selector(SEARCH_RESULT_LINK), selector("a[href]"));
-    let to_result = |link: ElementRef| {
-        let href = link.value().attr("href")?;
-        let name = text(link);
-        is_product_page(href).then(|| SearchResult {
-            name,
-            url: absolute_url(base_url, href),
-        })
-    };
-    let known_result = document.select(&result_links).find_map(to_result);
-    known_result.or_else(|| {
-        let mut named_links = document.select(&any_links).filter_map(to_result);
-        named_links.find(|result| result.name.len() > 3)
-    })
-}
 
 pub fn product_page(html: &str, product_url: &str) -> Product {
     let document = Html::parse_document(html);
@@ -189,7 +156,7 @@ fn absolute_url(base: &str, href: &str) -> String {
 mod tests {
     use super::*;
 
-    const BASE_URL: &str = "https://geizhals.de/?fs=test";
+    const PRODUCT_URL: &str = "https://geizhals.de/x-a1.html";
 
     #[test]
     fn prices() {
@@ -198,39 +165,6 @@ mod tests {
         assert_eq!(parse_price("ab € 299,90"), Some(299.9));
         assert_eq!(parse_price("€ 299,-"), Some(299.0));
         assert_eq!(parse_price("—"), None);
-    }
-
-    #[test]
-    fn product_pages() {
-        assert!(is_product_page(
-            "/asus-prime-radeon-rx-9070-xt-a3430251.html"
-        ));
-        assert!(is_product_page("https://geizhals.de/x-a1.html?hloc=de"));
-        assert!(!is_product_page("/?cat=gra16_512"));
-        assert!(!is_product_page("/some-page.html"));
-    }
-
-    #[test]
-    fn search_known_markup() {
-        let html = r#"<a href="/decoy-a7.html">Decoy link</a>
-            <div class="listview__item"><a class="listview__name-link" href="/asus-rx-9070-xt-a3430251.html">ASUS Prime
-               Radeon RX 9070 XT</a><span class="price">€ 649,00</span></div>"#;
-        let result = top_search_result(html, BASE_URL).unwrap();
-        assert_eq!(result.name, "ASUS Prime Radeon RX 9070 XT");
-        assert_eq!(
-            result.url,
-            "https://geizhals.de/asus-rx-9070-xt-a3430251.html"
-        );
-    }
-
-    #[test]
-    fn search_fallback() {
-        let html = r#"<a href="/?cat=x">Category</a> <a href="/x-a5.html">X</a>
-            <a href="/samsung-990-pro-1tb-a2810713.html">Samsung 990 Pro 1TB</a>"#;
-        assert_eq!(
-            top_search_result(html, BASE_URL).unwrap().name,
-            "Samsung 990 Pro 1TB"
-        );
     }
 
     #[test]
@@ -250,7 +184,7 @@ mod tests {
               <a href="https://geizhals.de/redir/456">Zum Shop</a>
             </div>
           </div>"#;
-        let product = product_page(html, "https://geizhals.de/x-a1.html");
+        let product = product_page(html, PRODUCT_URL);
         assert_eq!(product.name, "Samsung SSD 990 PRO 1TB");
         assert_eq!(product.offers.len(), 2);
         let first = &product.offers[0];
@@ -271,7 +205,7 @@ mod tests {
         let html = r#"<script type="application/ld+json">
           {"@type":"Product","name":"Thing","offers":{"@type":"AggregateOffer",
            "lowPrice":"89.99","offerCount":12}}</script>"#;
-        let product = product_page(html, BASE_URL);
+        let product = product_page(html, PRODUCT_URL);
         assert!(product.offers.is_empty());
         assert_eq!(product.name, "Thing");
         assert_eq!(product.lowest_price_eur, Some(89.99));
