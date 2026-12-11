@@ -209,12 +209,12 @@ fn finish(args: &ScrapeArgs, mut products: InputFile, checked: CheckedInput) -> 
                 request: request.clone(),
                 problem,
             });
-        } else if has_moved(&request.url, &lookup.product_url) {
+        } else if !lookup.moved_to.is_empty() {
             let (line, old_url) = (request.line, request.url.clone());
             moves.push(UrlChange {
                 line,
                 old_url,
-                new_url: lookup.product_url.clone(),
+                new_url: lookup.moved_to.clone(),
             });
         }
     }
