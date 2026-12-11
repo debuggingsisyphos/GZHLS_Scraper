@@ -60,10 +60,12 @@ impl PoliteClient {
             let html = response.text().await.context("can't read response")?;
             self.save_for_debugging(&html);
 
-            let blocked = matches!(status.as_u16(), 403 | 429 | 503)
-                || html.contains("cf-chl")
-                || html.to_lowercase().contains("captcha");
-            if blocked {
+            // A challenge needs a real browser; retrying only makes the block last longer.
+            if html.contains("_cf_chl_opt") || html.to_lowercase().contains("captcha") {
+                bail!("Geizhals asks for a browser check (Cloudflare challenge) on {url}");
+            }
+            let rate_limited = matches!(status.as_u16(), 403 | 429 | 503);
+            if rate_limited {
                 let wait = Duration::from_secs(30) * attempt;
                 eprintln!(
                     "  blocked or rate-limited (HTTP {status}), waiting {}s...",
