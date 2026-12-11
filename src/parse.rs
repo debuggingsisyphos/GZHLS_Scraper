@@ -31,12 +31,11 @@ pub fn product_page(html: &str, product_url: &str) -> Product {
     if name.is_empty() {
         name = json_ld["name"].as_str().unwrap_or_default().to_string();
     }
-    let advertised_price = |key| number(&json_ld["offers"][key]);
     Product {
         name,
         url: product_url.to_string(),
         offers: offers(&document, product_url),
-        lowest_price_eur: advertised_price("lowPrice").or_else(|| advertised_price("price")),
+        lowest_price_eur: advertised_lowest_price(&json_ld),
     }
 }
 
@@ -95,18 +94,39 @@ fn shop_redirect_url(row: ElementRef, product_url: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The schema.org product Geizhals embeds for search engines, or `Null`.
+/// The schema.org product Geizhals embeds for search engines, or `Null`. It may sit in a list
+/// or under `@graph`, and its `@type` may be a list.
 fn json_ld_product(document: &Html) -> Value {
     let scripts = selector(JSON_LD);
+    let is_product = |item: &Value| match &item["@type"] {
+        Value::Array(types) => types.iter().any(|t| t == "Product"),
+        single => single == "Product",
+    };
     document
         .select(&scripts)
         .filter_map(|script| serde_json::from_str(&script.text().collect::<String>()).ok())
-        .flat_map(|json| match json {
+        .flat_map(|json: Value| match json {
             Value::Array(items) => items,
+            Value::Object(ref object) if object.contains_key("@graph") => {
+                object["@graph"].as_array().cloned().unwrap_or_default()
+            }
             item => vec![item],
         })
-        .find(|item| item["@type"] == "Product")
+        .find(is_product)
         .unwrap_or_default()
+}
+
+/// The lowest of the advertised prices: `offers` may be one offer, an aggregate with a
+/// `lowPrice`, or a list of either.
+fn advertised_lowest_price(product: &Value) -> Option<f64> {
+    let offers = match &product["offers"] {
+        Value::Array(offers) => offers.iter().collect(),
+        offer => vec![offer],
+    };
+    offers
+        .into_iter()
+        .filter_map(|offer| number(&offer["lowPrice"]).or_else(|| number(&offer["price"])))
+        .min_by(f64::total_cmp)
 }
 
 /// schema.org numbers may be JSON numbers or strings.
@@ -209,5 +229,17 @@ mod tests {
         assert!(product.offers.is_empty());
         assert_eq!(product.name, "Thing");
         assert_eq!(product.lowest_price_eur, Some(89.99));
+    }
+
+    #[test]
+    fn json_ld_in_a_graph_with_a_list_of_offers() {
+        let html = r#"<script type="application/ld+json">
+          {"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList"},
+           {"@type":["Product"],"name":"Thing","offers":[
+             {"@type":"Offer","price":"301.50"},{"@type":"Offer","price":299}]}]}</script>"#;
+        assert_eq!(
+            product_page(html, PRODUCT_URL).lowest_price_eur,
+            Some(299.0)
+        );
     }
 }
