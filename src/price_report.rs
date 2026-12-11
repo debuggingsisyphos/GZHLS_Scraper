@@ -9,13 +9,13 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{LookupOutcome, ProductRequest, is_error};
+use crate::domain::{LookupOutcome, ProductRequest, has_moved, is_error};
 
 const COLUMNS: [&str; 11] = [
     "name",
     "input_url",
     "product_name",
-    "product_url",
+    "moved_to",
     "shop",
     "price_eur",
     "shipping",
@@ -30,7 +30,8 @@ struct ReportRow<'a> {
     name: &'a str,
     input_url: &'a str,
     product_name: &'a str,
-    product_url: &'a str,
+    /// Empty unless Geizhals redirected `input_url` to a new product page.
+    moved_to: &'a str,
     shop: &'a str,
     price_eur: Option<f64>,
     shipping: &'a str,
@@ -44,7 +45,7 @@ struct ReportRow<'a> {
 #[derive(Deserialize, Clone)]
 pub struct FinishedLookup {
     pub input_url: String,
-    pub product_url: String,
+    pub moved_to: String,
     pub status: String,
 }
 
@@ -120,7 +121,11 @@ impl PriceReport {
 
         let row = ReportRow {
             product_name: &product.name,
-            product_url: &product.url,
+            moved_to: if has_moved(&request.url, &product.url) {
+                &product.url
+            } else {
+                ""
+            },
             ..row
         };
         if product.offers.is_empty() {
@@ -207,6 +212,7 @@ mod tests {
         let finished = finished_lookups(&path).unwrap();
         let urls: Vec<_> = finished.iter().map(|f| f.input_url.as_str()).collect();
         assert_eq!(urls, [ok]);
+        assert_eq!(finished[0].moved_to, "", "same page, so not moved");
         let offer_rows = csv::Reader::from_path(&path).unwrap().records().count();
         assert_eq!(offer_rows, 2);
         std::fs::remove_dir_all(dir).unwrap();

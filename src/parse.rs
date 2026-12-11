@@ -31,12 +31,11 @@ pub fn product_page(html: &str, product_url: &str) -> Product {
     if name.is_empty() {
         name = json_ld["name"].as_str().unwrap_or_default().to_string();
     }
-    let advertised_price = |key| number(&json_ld["offers"][key]);
     Product {
         name,
         url: product_url.to_string(),
         offers: offers(&document, product_url),
-        lowest_price_eur: advertised_price("lowPrice").or_else(|| advertised_price("price")),
+        lowest_price_eur: advertised_lowest_price(html),
     }
 }
 
@@ -95,23 +94,40 @@ fn shop_redirect_url(row: ElementRef, product_url: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The schema.org product Geizhals embeds for search engines, or `Null`.
+/// The schema.org product Geizhals embeds for search engines, or `Null`. It may sit in a list
+/// or under `@graph`, and its `@type` may be a list.
 fn json_ld_product(document: &Html) -> Value {
     let scripts = selector(JSON_LD);
+    let is_product = |item: &Value| match &item["@type"] {
+        Value::Array(types) => types.iter().any(|t| t == "Product"),
+        single => single == "Product",
+    };
     document
         .select(&scripts)
         .filter_map(|script| serde_json::from_str(&script.text().collect::<String>()).ok())
-        .flat_map(|json| match json {
+        .flat_map(|json: Value| match json {
             Value::Array(items) => items,
+            Value::Object(ref object) if object.contains_key("@graph") => {
+                object["@graph"].as_array().cloned().unwrap_or_default()
+            }
             item => vec![item],
         })
-        .find(|item| item["@type"] == "Product")
+        .find(is_product)
         .unwrap_or_default()
 }
 
-/// schema.org numbers may be JSON numbers or strings.
-fn number(value: &Value) -> Option<f64> {
-    value.as_f64().or_else(|| value.as_str()?.parse().ok())
+/// The lowest price the page advertises, from a page script (`lowPrice: 369.99`) or the
+/// schema.org data (`"lowPrice":"369.99"`). Used when no offer list could be read.
+fn advertised_lowest_price(html: &str) -> Option<f64> {
+    html.match_indices("lowPrice")
+        .filter_map(|(start, key)| {
+            let value = html[start + key.len()..].trim_start_matches(['"', '\'', ':', ' ']);
+            let end = value
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(value.len());
+            value[..end].parse().ok()
+        })
+        .min_by(f64::total_cmp)
 }
 
 /// German notation: "€ 1.082,00", "1.082,00 €" or "ab € 299,-".
@@ -209,5 +225,14 @@ mod tests {
         assert!(product.offers.is_empty());
         assert_eq!(product.name, "Thing");
         assert_eq!(product.lowest_price_eur, Some(89.99));
+    }
+
+    #[test]
+    fn lowest_price_from_a_page_script() {
+        let html =
+            r#"<h1>Thing</h1><script>window.product = { lowPrice: 369.99, offers: 41 };</script>"#;
+        let product = product_page(html, PRODUCT_URL);
+        assert_eq!(product.lowest_price_eur, Some(369.99));
+        assert_eq!(product.name, "Thing");
     }
 }

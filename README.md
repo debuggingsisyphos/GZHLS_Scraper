@@ -54,7 +54,7 @@ The tool doesn't search Geizhals by name or EAN: the search is behind a Cloudfla
 | `name` | your name for the product |
 | `input_url` | the URL from your list |
 | `product_name` | product as named on Geizhals |
-| `product_url` | the page the offers were read from (differs from `input_url` if the product moved) |
+| `moved_to` | empty, unless Geizhals redirected `input_url` to a renamed product page: then that page, where the offers were read from |
 | `shop` | merchant |
 | `price_eur` | price in EUR |
 | `shipping` | shipping info as shown |
