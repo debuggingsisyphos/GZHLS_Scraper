@@ -33,6 +33,7 @@ impl PoliteClient {
         let http = wreq::Client::builder()
             .emulation(Emulation::Chrome149)
             .cookie_store(true)
+            .redirect(wreq::redirect::Policy::limited(10))
             .timeout(Duration::from_secs(30))
             .build()?;
         Ok(Self {

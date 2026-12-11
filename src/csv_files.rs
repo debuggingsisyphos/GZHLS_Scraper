@@ -120,7 +120,10 @@ mod tests {
     fn reads_requests_with_any_header_case() {
         let csv_text = " Query ,URL\n990 Pro,\n,\n,https://geizhals.de/x-a1.html\n";
         let requests = requests_from(csv_text.as_bytes()).unwrap();
-        let product_page = ProductRequest::ProductPage("https://geizhals.de/x-a1.html".into());
+        let product_page = ProductRequest::ProductPage {
+            url: "https://geizhals.de/x-a1.html".into(),
+            label: String::new(),
+        };
         assert_eq!(
             requests,
             [ProductRequest::Search("990 Pro".into()), product_page]
