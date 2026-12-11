@@ -5,17 +5,30 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use wreq::header::{ACCEPT_LANGUAGE, HeaderMap, HeaderValue};
 use wreq_util::Emulation;
 
 const MAX_ATTEMPTS: u32 = 3;
 
 pub struct Page {
+    pub status: u16,
     /// Where the request ended up after redirects.
     pub final_url: String,
     pub html: String,
 }
+
+/// Geizhals refuses to answer; carrying on would only make the block last longer.
+#[derive(Debug)]
+pub struct Blocked(String);
+
+impl std::fmt::Display for Blocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Blocked {}
 
 /// Looks like Chrome, waits between requests and backs off when blocked.
 pub struct PoliteClient {
@@ -50,7 +63,9 @@ impl PoliteClient {
         })
     }
 
+    /// Fails with [`Blocked`] when Geizhals refuses us; any other answer, 404s included, is a page.
     pub async fn fetch(&mut self, url: &str) -> Result<Page> {
+        let mut refusal = String::new();
         for attempt in 1..=MAX_ATTEMPTS {
             tokio::time::sleep(self.delay + random_jitter()).await;
 
@@ -62,24 +77,29 @@ impl PoliteClient {
 
             // A challenge needs a real browser; retrying only makes the block last longer.
             if html.contains("_cf_chl_opt") || html.to_lowercase().contains("captcha") {
-                bail!("Geizhals asks for a browser check (Cloudflare challenge) on {url}");
+                let reason =
+                    format!("Geizhals asks for a browser check (Cloudflare challenge) on {url}");
+                return Err(Blocked(reason).into());
             }
-            let rate_limited = matches!(status.as_u16(), 403 | 429 | 503);
-            if rate_limited {
+            if !matches!(status.as_u16(), 403 | 429 | 503) {
+                let status = status.as_u16();
+                return Ok(Page {
+                    status,
+                    final_url,
+                    html,
+                });
+            }
+            refusal = format!("Geizhals keeps refusing requests (HTTP {status})");
+            if attempt < MAX_ATTEMPTS {
                 let wait = Duration::from_secs(30) * attempt;
                 eprintln!(
-                    "  blocked or rate-limited (HTTP {status}), waiting {}s...",
+                    "  rate-limited (HTTP {status}), waiting {}s...",
                     wait.as_secs()
                 );
                 tokio::time::sleep(wait).await;
-                continue;
             }
-            if !status.is_success() {
-                bail!("HTTP {status}");
-            }
-            return Ok(Page { final_url, html });
         }
-        bail!("blocked")
+        Err(Blocked(refusal).into())
     }
 
     fn save_for_debugging(&mut self, html: &str) {
